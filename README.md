@@ -2,7 +2,9 @@
 
 **TL;DR** — Start Monday with one screen for CrunchCo. Call the supplier with the most units still due, find the first shippable lot, and act on a humidity incident. Run `python3 -B scripts/launch.py` from a fresh Linux x64 clone with Docker Compose v2, then open [Rush Desk](http://127.0.0.1:8765). Orders and inventory use the December 11, 2026 close. Weather is an original, reproducible outdoor simulation. This is an evaluation build for InterSystems Supply Chain Orchestrator Community Edition.
 
-**Verification status** — Snapshot calculations checked independently against the official CSVs. CE integration is awaiting a live run. Expected results below are test targets.
+**Verified on SCO CE 2026.1-1.7.3.** A [fresh Ubuntu 24.04 run](https://github.com/QZIRAN/rush-desk-sco/actions/runs/50518556126/job/155878511509) of [the tested code](https://github.com/QZIRAN/rush-desk-sco/commit/df2b0081984294d1091e73aa346c24eb45c69ba2) passed 23 tests and the full CE walkthrough in 96 seconds on December 19, 2026 UTC. The runner removed the temporary deployment. The localhost link works after installation.
+
+The run checked all six supplier rates and due counts, IRIS lot selection and input errors, the desk HTTP brief, and two distinct SCO issues through closure. The KPI collection returned an unrecognized JSON shape. The checks used each named definition and its actual values. Browser interactions were checked separately with local CSV responses.
 
 ## Install on a clean machine
 
@@ -56,18 +58,27 @@ RUSH_DATA=.runtime/data python3 -B -m unittest discover -s tests -v
 
 - **Input or pull failure** — check the download hosts, disk, CPU architecture, Docker access and the pinned versions in [Compose](compose.yaml). Do not supply personal credentials to the script.
 - **IRIS bootstrap** — the last printed stage identifies namespace readiness, compilation, web application creation or data loading. A failed launch tears down the newly created containers. The public checks print only bounded diagnostics. A 401 or 403 stops the access check immediately. Do not try alternative passwords or weaken application authentication.
-- **FEED / KPI / BRIEF / LOTS** — check the private gateway, successful weather ingestion, KPI readback, and expected snapshot totals in that order. No fallback fixture is served when SCO is unavailable.
+- **LOTS / FEED / KPI / BRIEF** — check the private gateway and lot assertions, successful weather ingestion, KPI readback and snapshot totals in that order. No fallback fixture is served when SCO is unavailable.
 - **Reset** — run `docker compose down -v` from this project. This discards the project's CE data and issues. Start again with `python3 -B scripts/launch.py`. For complete cleanup also remove this clone's ignored `.runtime/` after stopping. Do not reuse the project name for a different deployment.
 
 ## Bonus Table
 
 | Bonus Title | Proof | Added |
 | --- | --- | --- |
-| Build Your Own Dataset | [Harrisburg weather replay](app/weather.py) and [transition tests](tests/test_policy.py) | Pending CE verification |
-| Embedded Python | [Entry point](iris/State.cls) and [decision logic](app/decisions.py) | Pending CE verification |
-| Docker Container Usage | [Compose](compose.yaml) and [fresh setup](scripts/launch.py) | Pending CE verification |
+| Build Your Own Dataset | [Original 12-observation weather extension](https://github.com/QZIRAN/rush-desk-sco/blob/df2b0081984294d1091e73aa346c24eb45c69ba2/app/weather.py) · [external ingestion](https://github.com/QZIRAN/rush-desk-sco/blob/df2b0081984294d1091e73aa346c24eb45c69ba2/app/embedded.py) · [two verified incidents](https://github.com/QZIRAN/rush-desk-sco/actions/runs/50518556126/job/155878511509) | + |
+| Business Intelligence Visualization | | |
+| Embedded Python | [IRIS entry point](https://github.com/QZIRAN/rush-desk-sco/blob/df2b0081984294d1091e73aa346c24eb45c69ba2/iris/State.cls) · [receipt and lot decisions](https://github.com/QZIRAN/rush-desk-sco/blob/df2b0081984294d1091e73aa346c24eb45c69ba2/app/decisions.py) · [CE verification](https://github.com/QZIRAN/rush-desk-sco/actions/runs/50518556126/job/155878511509) | + |
+| Docker Container Usage | [Compose](https://github.com/QZIRAN/rush-desk-sco/blob/df2b0081984294d1091e73aa346c24eb45c69ba2/compose.yaml) · [installer](https://github.com/QZIRAN/rush-desk-sco/blob/df2b0081984294d1091e73aa346c24eb45c69ba2/scripts/launch.py) · [clean run and teardown](https://github.com/QZIRAN/rush-desk-sco/actions/runs/50518556126/job/155878511509) | + |
+| IPM Package Deployment | | |
+| Online Demo | | |
+| Implement an InterSystems Community Idea | | |
+| Find a Bug in Supply Chain Orchestrator | | |
+| Complete the Survey | | |
+| First Article on Developer Community | | |
+| Second Article on Developer Community | | |
+| Video | | |
 
-No bonus is claimed as verified in this build. The dashboard is custom HTML.
+Only the three rows marked + are submitted for review. The custom HTML dashboard has no external BI bonus claim.
 
 ## Provenance
 
