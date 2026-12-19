@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rush Desk · CrunchCo</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+<header><div class="wrap nav">
+  <div class="brand"><svg viewBox="0 0 36 36" width="32" height="32" aria-hidden="true">
+    <path d="M2 10 18 2 34 10 18 18Z" fill="#ffbb78"/><path d="M2 13 16.5 20.5V35L2 27Z" fill="#ff8354"/>
+    <path d="M19.5 20.5 34 13V27L19.5 35Z" fill="#ff9b63"/><path d="M10 6 26 14V21" fill="none" stroke="#153839" stroke-width="3"/>
+  </svg>Rush Desk</div>
+  <span class="site">CrunchCo <b> / </b> Harrisburg, PA</span>
+  <span class="connection" id="connection">Checking SCO…</span>
+</div></header>
+<main class="wrap">
+  <div class="lead"><div><p class="eyebrow">Morning shift &nbsp; / &nbsp; LOC-WARE-001</p>
+    <h1>Warehouse brief</h1></div>
+    <div class="stamp">Inventory &amp; orders <strong>Dec 11, 2026</strong><span>Friday close · fixed snapshot</span></div>
+  </div>
+  <div id="error" role="alert" hidden></div>
+  <div class="grid">
+    <section class="suppliers">
+      <div class="sectionHead"><h2>Supplier calls</h2><button class="quiet" id="method">How it’s scored</button></div>
+      <div id="supplierSummary" aria-live="polite">Checking on-time delivery…</div>
+      <div class="tableHead"><span>Supplier</span><span>On time</span><span>Still due</span></div>
+      <div id="calls"></div>
+      <p class="foot" id="totals"></p>
+    </section>
+    <section class="inventory">
+      <div class="sectionHead"><h2>Pick the next lot</h2><span class="tag">FEFO</span></div>
+      <label for="item" class="sr">Item</label>
+      <select id="item" disabled><option>Reading inventory…</option></select>
+      <div id="pick" aria-live="polite"></div>
+      <div class="sectionHead lotsHead"><h3>Available stock</h3><button id="allLots" class="quiet" disabled>Inspect lots</button></div>
+      <div id="stock"></div>
+      <p class="foot">Keep more than 21 days of shelf life. Hold through Jan 1 inclusive. Earliest timestamp wins.</p>
+    </section>
+    <section class="weather" id="conditions">
+      <div class="weatherHead">
+        <h2>Moisture watch</h2><span class="tag">Outdoor replay</span>
+        <button id="advance" disabled>Next reading <span aria-hidden="true">→</span></button>
+      </div>
+      <div id="weather" aria-live="polite">Checking the weather feed…</div>
+    </section>
+  </div>
+  <footer>Rush Desk &nbsp; / &nbsp; SCO Community Edition <span>Evaluation only · Synthetic weather, snapshot orders and stock</span></footer>
+</main>
+<dialog id="detail" aria-labelledby="detailTitle">
+  <div class="sectionHead"><h2 id="detailTitle"></h2><button id="close" aria-label="Close details">×</button></div>
+  <div id="content"></div>
+</dialog>
+</body>
+</html>

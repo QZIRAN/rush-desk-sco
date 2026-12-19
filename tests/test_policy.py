@@ -1,0 +1,183 @@
+import os
+import sqlite3
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
+from decisions import WAREHOUSE, index, lots, supplier_report, transition
+from source import read_csv
+
+
+def fixture():
+    return dict(Supplier=[dict(uid="S", name="Test"), dict(uid="Z", name="No orders")],
+                PurchaseOrder=[dict(uid="PO", supplierId="S", shipToLocationId=WAREHOUSE,
+                                    requestedDeliveryDate="2026-12-10", orderPlacedDate="2026-12-02",
+                                    orderStatus="Open")],
+                PurchaseOrderLine=[dict(uid=i, purchaseOrderId="PO", productId=i, status="Active",
+                                        quantity=10, unitOfMeasure="Each") for i in "AB"],
+                SupplyShipment=[], SupplyShipmentLine=[])
+
+
+def add(data, key, quantity, date, status="Delivered"):
+    uid = str(len(data["SupplyShipment"]))
+    data["SupplyShipment"].append(dict(uid=uid, status=status, supplierId="S",
+                                       actualTimeOfArrival=date))
+    data["SupplyShipmentLine"].append(dict(uid=uid, supplyShipmentId=uid, purchaseOrderId="PO",
+                                           purchaseOrderLineId=key, productId=key,
+                                           unitOfMeasure="Each", quantityShipped=quantity))
+
+
+class Orders(unittest.TestCase):
+    def setUp(self):
+        self.data = fixture()
+
+    def result(self):
+        return supplier_report(self.data)[1]["PO"]
+
+    def test_splits_and_extra_do_not_mask_shortage(self):
+        add(self.data, "A", 20, "2026-12-09")
+        add(self.data, "B", 6, "2026-12-09")
+        self.assertEqual(self.result(), "short")
+        self.assertEqual(supplier_report(self.data)[0][0]["openUnits"], 4)
+        add(self.data, "B", 4, "2026-12-10 23:59:59")
+        self.assertEqual(self.result(), "onTime")
+        add(self.data, "B", 8, "2026-12-11")
+        self.assertEqual(self.result(), "onTime")
+
+    def test_late_completion(self):
+        add(self.data, "A", 10, "2026-12-09")
+        add(self.data, "B", 10, "2026-12-11")
+        self.assertEqual(self.result(), "late")
+
+    def test_snapshot(self):
+        add(self.data, "A", 10, "2026-12-12")
+        add(self.data, "B", 10, "2026-12-10", "Shipped")
+        self.assertEqual(self.result(), "missing")
+        groups = supplier_report(self.data)[0]
+        self.assertEqual(groups[0]["rate"], 0)
+        self.assertIsNone(groups[1]["rate"])
+        self.data["PurchaseOrder"][0]["requestedDeliveryDate"] = "2026-12-12"
+        self.assertEqual(self.result(), "Excluded")
+
+    def test_duplicate_fails_closed(self):
+        add(self.data, "A", 6, "2026-12-09")
+        self.data["SupplyShipmentLine"] *= 2
+        with self.assertRaises(ValueError):
+            self.result()
+
+
+class Inventory(unittest.TestCase):
+    products = {"X": {"name": "Ginger"}}
+
+    def row(self, uid, expires="2027-01-02", q=10, reserved=0, loc=WAREHOUSE):
+        return dict(productId="X", uid=uid, expirationDate=expires, quantity=q,
+                    quantityReserved=reserved, quantityUom="Each", siteLocationId=loc)
+
+    def test_boundary_and_tie(self):
+        rows = [self.row("Z"), self.row("A", reserved=2), self.row("0", "2027-01-01 23:59:59"),
+                self.row("1", "2026-12-10"), self.row("2", loc="OFFSITE"), self.row("3", None)]
+        status, r = lots("X", self.products, rows)
+        self.assertEqual(status, 200)
+        self.assertEqual((r["pick"]["lot"], r["pick"]["quantity"]), ("A", 8))
+        self.assertEqual(r["totals"], {"expired": 10, "hold": 10, "eligible": 18, "undated": 10})
+
+    def test_same_date_and_date_projection(self):
+        from datetime import date, datetime
+        for earlier in [datetime(2027, 1, 2, 12, 46), date(2027, 1, 2),
+                        (date(2027, 1, 2) - date(1840, 12, 31)).days]:
+            rows = [self.row("A", "2027-01-02 12:48:00"),
+                    dict(self.row("Z", earlier), originalExpiry="2027-01-02 12:46:00")]
+            pick = lots("X", self.products, rows)[1]["pick"]
+            self.assertEqual((pick["lot"], pick["expiresAt"]), ("Z", "2027-01-02T12:46:00"))
+        row = dict(self.row("Z", "2027-01-01"), originalExpiry="2027-01-02 12:46:00")
+        self.assertIsNone(lots("X", self.products, [row])[1]["pick"])
+
+    def test_errors(self):
+        for code in ("", "a/b", "x'", None, "X" * 41):
+            self.assertEqual(lots(code, self.products, [])[0], 400)
+        self.assertEqual(lots("Y", self.products, [])[1]["error"], "unknown_item")
+        self.assertEqual(lots("X", self.products, [self.row("A", q=0), self.row("B", reserved=10)])
+                         [1]["error"], "out_of_stock")
+        self.assertEqual(lots("X", self.products, [self.row("A", "2026-12-11")])
+                         [1]["error"], "no_eligible_lot")
+
+
+class Weather(unittest.TestCase):
+    def step(self, previous, at, rh, clock=None):
+        ts = "2026-12-11T{}:00Z"
+        return transition(previous, dict(location=WAREHOUSE, observed=ts.format(at), rh=rh),
+                          ts.format(clock or at))
+
+    def test_episode(self):
+        a, state = self.step(None, "10:00", 75)
+        self.assertEqual(state, "open")
+        b, state = self.step(a, "10:01", 90)
+        self.assertEqual((b["open"], state), (a["open"], "continue"))
+        c, state = self.step(b, "10:05", 66)
+        self.assertEqual((c["open"], state), (a["open"], "continue"))
+        d, state = self.step(c, "10:09", 65)
+        self.assertEqual((d["issue"], d["open"], state), (a["open"], None, "close"))
+        e, state = self.step(d, "10:11", 75)
+        self.assertNotEqual(e["open"], a["open"])
+
+    def test_subsecond_recovery(self):
+        previous = None
+        ids = []
+        for ms, rh, expected in [("100", 76, "open"), ("300", 61, "close"), ("700", 77, "open")]:
+            ts = "2026-12-11T09:05:00." + ms + "Z"
+            event = dict(location=WAREHOUSE, rh=rh, observed=ts)
+            previous, action = transition(previous, event, ts)
+            self.assertEqual(action, expected)
+            self.assertEqual(transition(previous, event, ts), (previous, "duplicate"))
+            ids.append(previous["issue"])
+        self.assertEqual(ids[0], ids[1])
+        self.assertNotEqual(ids[0], ids[2])
+        event["observed"] = "2026-12-11T09:05:00.7000001Z"
+        self.assertEqual(transition(previous, event, ts)[1], "invalid")
+
+    def test_bad_events_never_clear(self):
+        a, _ = self.step(None, "10:00", 76)
+        for val in (-1, float("nan"), True, "70", 101, None):
+            self.assertEqual(self.step(a, "10:05", val), (a, "invalid"))
+        for at, clock, reason in (("10:00", "10:02", "duplicate"), ("09:59", "10:04", "out_of_order"),
+                                  ("10:01", "10:32", "stale"), ("10:04", "10:03", "future")):
+            self.assertEqual(self.step(a, at, 50, clock), (a, reason))
+        self.assertEqual(self.step(a, "10:02", 60, "10:32")[1], "close")
+
+
+@unittest.skipUnless(os.getenv("RUSH_DATA"), "Set RUSH_DATA to the downloaded dataset for reconciliation")
+class Snapshot(unittest.TestCase):
+    def test_independent_sql(self):
+        data = read_csv(os.environ["RUSH_DATA"])
+        groups, facts = supplier_report(data)
+        db = sqlite3.connect(":memory:")
+        for table, rows in data.items():
+            db.execute(f"CREATE TABLE {table} (" + ",".join(rows[0]) + ")")
+            db.executemany(f"INSERT INTO {table} VALUES (" + ",".join("?" * len(rows[0])) + ")",
+                           [tuple(row.values()) for row in rows])
+        checks = db.execute("""
+            WITH line AS (
+              SELECT p.supplierId supplier, p.uid po, l.uid line,
+              SUM(CASE WHEN s.status='Delivered' AND date(s.actualTimeOfArrival)<=date(p.requestedDeliveryDate)
+                       THEN x.quantityShipped ELSE 0 END) >= l.quantity covered
+              FROM PurchaseOrder p JOIN PurchaseOrderLine l ON l.purchaseOrderId=p.uid
+              LEFT JOIN SupplyShipmentLine x ON x.purchaseOrderLineId=l.uid
+              LEFT JOIN SupplyShipment s ON s.uid=x.supplyShipmentId
+              WHERE date(p.requestedDeliveryDate)<='2026-12-11' AND l.status='Active'
+              GROUP BY p.uid, l.uid
+            ), completed AS (SELECT supplier, po, MIN(covered) ok FROM line GROUP BY po)
+            SELECT supplier, COUNT(*), SUM(ok) FROM completed GROUP BY supplier
+        """).fetchall()
+        self.assertEqual(checks, sorted((g["id"], g["due"], g["onTime"]) for g in groups))
+        self.assertEqual((len(facts), sum(g["due"] for g in groups), sum(g["onTime"] for g in groups)),
+                         (1510, 1267, 1006))
+        _, result = lots("PART004", index(data["Product"]), data["ProductInventory"])
+        self.assertEqual((result["pick"]["expires"], result["pick"]["quantity"]), ("2027-01-04", 93))
+        _, result = lots("PART006", index(data["Product"]), data["ProductInventory"])
+        self.assertEqual((result["pick"]["expiresAt"], result["pick"]["quantity"]),
+                         ("2027-01-10T12:46:00", 250))
+
+
+if __name__ == "__main__":
+    unittest.main()

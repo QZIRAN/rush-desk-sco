@@ -1,0 +1,43 @@
+name: rush-desk-sco
+services:
+  sco:
+    image: containers.intersystems.com/intersystems/supplychainorchestrator-community:2026.1-1.7.3@sha256:6ff41ba17da63807b29f680dda4e1141ec0862ccd3ba14bde7c702115693906a
+    platform: linux/amd64
+    hostname: sco
+    networks: [private]
+    volumes:
+      - ./app:/rush/app:ro
+      - ./iris:/rush/iris:ro
+      - ./.runtime/data:/rush/data:ro
+    stop_grace_period: 45s
+  webgateway:
+    image: containers.intersystems.com/intersystems/webgateway:2026.1@sha256:1e23fc84e7504965eeb56d8c682d5a082729f1b9ca770e8a784c021d80ea2dfb
+    platform: linux/amd64
+    init: true
+    hostname: webgateway
+    networks: [private]
+    environment:
+      ISC_DATA_DIRECTORY: /webgateway-shared/durable
+      ISC_CSP_CONF_FILE: /webgateway-shared/CSP.conf
+      ISC_CSP_INI_FILE: /webgateway-shared/CSP.ini
+    volumes:
+      - ./.runtime/gateway:/webgateway-shared
+  desk:
+    image: python:3.12-slim
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [private, browser]
+    ports: ["127.0.0.1:8765:8080"]
+    volumes:
+      - ./app:/rush/app:ro
+      - ./web:/rush/web:ro
+      - ./tests:/rush/tests:ro
+      - ./.runtime/ce.txt:/run/ce.txt:ro
+    working_dir: /rush
+    command: ["python", "-B", "app/server.py"]
+networks:
+  private:
+    internal: true
+  browser: {}
