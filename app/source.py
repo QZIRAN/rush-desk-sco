@@ -1,11 +1,11 @@
-"""Only fields used by Rush Desk. Column names follow the SCO 2026.1 data API."""
+"""Only fields used by Rush Desk. Use SQL projection names in SC_Data, which can differ from REST."""
 import csv
 from pathlib import Path
 from decisions import units
 
 # SQL identifiers are fixed here. CSV cells are always values, never SQL.
 MAP = {
-    "Location": ("locations", "uid:ID locationName:Name type:Type city:City stateProvince:State country:Country"),
+    "Location": ("locations", "uid:ID name:Name type:Type city:City stateProvince:State country:Country"),
     "Product": ("products", "uid:ID name:Name type:Type productCategory:Category"),
     "Supplier": ("suppliers", "uid:ID name:Name primaryLocationId:PrimaryLocation"),
     "PurchaseOrder": ("purchaseOrders", "uid:ID supplierId:SupplierId orderStatus:Status "
@@ -19,7 +19,7 @@ MAP = {
                            "purchaseOrderLineId:OrderLineId purchaseOrderLineNumber:OrderLineNumber "
                            "lineNumber:lineNumber productId:ProductId quantityShipped:Quantity unitOfMeasure:UoM"),
     "ProductInventory": ("productInventory", "uid:id siteLocationId:LocationId productId:ProductId "
-                         "lotNumber:id quantity:Quantity quantityUom:UoM expirationDate:ExpirationDate"),
+                         "quantity:Quantity quantityUom:UoM expirationDate:ExpirationDate"),
 }
 FIELDS = {table: dict(pair.split(":") for pair in spec.split()) for table, (_, spec) in MAP.items()}
 

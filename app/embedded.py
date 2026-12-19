@@ -86,6 +86,12 @@ def run(task, arg):
     except Exception as exc:
         import traceback
         state.Put("failure", traceback.format_exc()[-4000:])
+        import re
         frame = traceback.extract_tb(exc.__traceback__)[-1]
-        return "500" + dump(dict(error=type(exc).__name__, stage=task,
+        table = next((f.f_locals.get("table") for f, _ in traceback.walk_tb(exc.__traceback__)
+                      if f.f_locals.get("table") in FIELDS), "none")
+        # Only a known table and numeric error code leave the instance.
+        match = re.search(r"(?:SQLCODE\s*[:=]?\s*|#)(-?\d{1,7})", str(exc), re.I)
+        return "500" + dump(dict(error=type(exc).__name__, stage=task, table=table,
+                                 code=match[1] if match else "none",
                                  function=frame.name, line=frame.lineno))

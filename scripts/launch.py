@@ -75,7 +75,7 @@ def session(ns, lines, timeout=240):
 def require(text, marker):
     if marker not in text:
         codes = sorted(set(re.findall(r"#[0-9]{2,7}|<[A-Z ]{3,30}>", text)))
-        detail = re.findall(r'"(?:error|function|line)":"?[a-zA-Z_0-9]+', text)
+        detail = re.findall(r'"(?:error|function|line|table|code)":"?[-a-zA-Z_0-9]+', text)
         raise RuntimeError("IRIS check failed " + marker + " " + " ".join((codes + detail)[:10]))
 
 

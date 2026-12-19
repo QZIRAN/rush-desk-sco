@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 from decisions import WAREHOUSE, index, lots, supplier_report, transition
-from source import read_csv
+from source import FIELDS, read_csv
 
 
 def fixture():
@@ -26,6 +26,20 @@ def add(data, key, quantity, date, status="Delivered"):
     data["SupplyShipmentLine"].append(dict(uid=uid, supplyShipmentId=uid, purchaseOrderId="PO",
                                            purchaseOrderLineId=key, productId=key,
                                            unitOfMeasure="Each", quantityShipped=quantity))
+
+
+class SqlColumns(unittest.TestCase):
+    def test_location_projection_and_source_lot_key(self):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE Location (uid, name, type, city, stateProvince, country)")
+        db.execute("CREATE TABLE ProductInventory "
+                   "(uid, siteLocationId, productId, quantity, quantityUom, expirationDate, quantityReserved)")
+        for name in ("Location", "ProductInventory"):
+            columns = ",".join(FIELDS[name])
+            markers = ",".join("?" for k in FIELDS[name])
+            db.execute(f"INSERT INTO {name} ({columns}) VALUES ({markers})", [None] * len(FIELDS[name]))
+        self.assertEqual(FIELDS["Location"]["name"], "Name")
+        self.assertEqual(FIELDS["ProductInventory"]["uid"], "id")
 
 
 class Orders(unittest.TestCase):
