@@ -1,6 +1,6 @@
 """This module runs inside the SC namespace, never in the dashboard service."""
 import json
-from urllib.request import urlopen
+from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
 
 import iris
 
@@ -39,6 +39,11 @@ def install():
     return {"ready": True}
 
 
+class StationOnly(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 def poll(arg):
     old = json.loads(state.Fetch("weather") or "{}")
     if not arg.isdecimal() or len(arg) > 2:
@@ -49,7 +54,8 @@ def poll(arg):
     if step != old.get("step", -1) + 1 or old.get("last"):
         return 409, {"error": "refresh_required"}
     # The URL and route are fixed. No input can change the destination.
-    with urlopen("http://desk:8080/feed/" + str(step), timeout=5) as response:
+    station = build_opener(ProxyHandler({}), StationOnly())
+    with station.open("http://desk:8080/feed/" + str(step), timeout=5) as response:
         event = json.load(response)
     sample, result = transition(old.get("sample"), event, event["clock"])
     if not sample:

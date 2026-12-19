@@ -1,11 +1,12 @@
 """SCO client used by the single-process desk. All writes target the private CE network."""
 import base64
 import json
+import socket
 from pathlib import Path
 from threading import RLock
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from decisions import WAREHOUSE
 
@@ -20,23 +21,72 @@ class ServiceError(Exception):
     pass
 
 
-def request(path, method="GET", body=None, allowed=()):
-    auth = base64.b64encode(Path("/run/ce.txt").read_bytes()).decode()
+class LocalOnly(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+gateway = build_opener(ProxyHandler({}), LocalOnly())
+
+
+def transport(error):
+    cause = error.reason if isinstance(error, URLError) else error
+    for kind, code in [(socket.gaierror, "dns"), (TimeoutError, "timeout"),
+                       (ConnectionRefusedError, "refused"), (ConnectionResetError, "reset"),
+                       (PermissionError, "denied")]:
+        if isinstance(cause, kind):
+            return code
+    return "transport"
+
+
+def private_hint(exc):
+    """Classify custom IRIS error envelopes. Do not propagate exception text."""
+    try:
+        body = json.load(exc)
+    except (ValueError, OSError):
+        return "nonjson"
+    if not isinstance(body, dict):
+        return "response"
+    if body.get("error") == "iris_dispatch":
+        return "iris_dispatch"
+    if body.get("stage") in ("brief", "poll", "lots", "weather"):
+        name = body.get("function")
+        where = name if name in ("run", "query", "poll", "build", "lots", "transition") else "other"
+        line = body.get("line")
+        return f"embedded {where} " + (str(line) if type(line) is int and 0 < line < 9999 else "")
+    return "response"
+
+
+def request(path, method="GET", body=None, allowed=(), timeout=60):
+    if not path.startswith(("/rush/", BI + "/", DATA + "/")):
+        raise ServiceError("route denied")
+    try:
+        auth = base64.b64encode(Path("/run/ce.txt").read_bytes()).decode()
+    except OSError:
+        raise ServiceError("connection settings unreadable") from None
     headers = {"Authorization": "Basic " + auth, "Accept": "application/json",
                "Content-Type": "application/json"}
     payload = None if body is None else json.dumps(body).encode()
     req = Request("http://webgateway" + path, payload, headers, method=method)
     try:
-        with urlopen(req, timeout=60) as response:
+        with gateway.open(req, timeout=timeout) as response:
             raw = response.read()
-            return response.status, json.loads(raw) if raw.strip() else {}
+            try:
+                if not raw.strip() and method == "GET":
+                    raise ServiceError(f"HTTP {response.status} empty")
+                return response.status, json.loads(raw) if raw.strip() else {}
+            except ValueError:
+                raise ServiceError(f"HTTP {response.status} nonjson") from None
     except HTTPError as exc:
         if exc.code in allowed:
             try:
                 return exc.code, json.load(exc)
             except ValueError:
                 return exc.code, {}
-        raise ServiceError(f"{method} {path.split('?')[0]} HTTP {exc.code}") from None
+        hint = private_hint(exc) if path.startswith("/rush/") and exc.code == 500 else "response"
+        raise ServiceError(f"HTTP {exc.code} {hint}") from None
+    except OSError as exc:
+        raise ServiceError(transport(exc)) from None
 
 
 def definitions():

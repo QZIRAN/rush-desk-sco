@@ -73,6 +73,65 @@ class SqlColumns(unittest.TestCase):
         self.assertEqual(FIELDS["ProductInventory"]["uid"], "id")
 
 
+class GatewayChecks(unittest.TestCase):
+    def test_transport_and_response_categories(self):
+        import io
+        import socket
+        from urllib.error import URLError, HTTPError
+        from unittest.mock import patch
+        import sco
+        with patch("sco.Path.read_bytes", return_value=b"test"), patch.object(sco.gateway, "open") as send:
+            for error, expected in ((socket.gaierror(), "dns"), (ConnectionRefusedError(), "refused"),
+                                    (TimeoutError(), "timeout"), (ConnectionResetError(), "reset")):
+                send.side_effect = URLError(error)
+                with self.assertRaisesRegex(sco.ServiceError, "^" + expected + "$"):
+                    sco.request("/rush/brief")
+            send.side_effect = None
+            for code, data, expected in [(200, b"<html>private</html>", "HTTP 200 nonjson"),
+                                         (200, b"", "HTTP 200 empty"),
+                                         (401, b"private", "HTTP 401 response"),
+                                         (500, b'{"error":"iris_dispatch"}', "HTTP 500 iris_dispatch"),
+                                         (500, b'{"stage":"brief","function":"private","line":5}',
+                                          "HTTP 500 embedded other 5")]:
+                if code >= 400:
+                    send.side_effect = HTTPError("http://webgateway", code, "private", {}, io.BytesIO(data))
+                else:
+                    send.return_value.__enter__.return_value.status = code
+                    send.return_value.__enter__.return_value.read.return_value = data
+                with self.assertRaises(sco.ServiceError) as caught:
+                    sco.request("/rush/brief")
+                self.assertEqual(str(caught.exception), expected)
+        self.assertIsNone(sco.LocalOnly().redirect_request())
+        with self.assertRaisesRegex(sco.ServiceError, "route denied"):
+            sco.request("//outside")
+
+    def test_readiness_stops_on_denial(self):
+        from unittest.mock import patch
+        from contextlib import redirect_stdout
+        import io
+        import check
+        import sco
+        with patch("sco.request", side_effect=sco.ServiceError("HTTP 401 response")) as request:
+            with redirect_stdout(io.StringIO()), self.assertRaises(sco.ServiceError):
+                check.readiness()
+            self.assertEqual(request.call_count, 1)
+
+    def test_controls_distinguish_custom_dispatch(self):
+        from unittest.mock import patch
+        from contextlib import redirect_stdout
+        import io
+        import check
+        import sco
+        out = io.StringIO()
+        responses = [(200, [{}]), (200, []), (200, {"ready": True}), (200, {}),
+                     sco.ServiceError("HTTP 500 iris_dispatch")]
+        with patch("sco.request", side_effect=responses):
+            with redirect_stdout(out), self.assertRaises(sco.ServiceError):
+                check.readiness()
+        self.assertIn("PROBE data HTTP 200 json", out.getvalue())
+        self.assertIn("PROBE brief HTTP 500 iris_dispatch", out.getvalue())
+
+
 class Orders(unittest.TestCase):
     def setUp(self):
         self.data = fixture()

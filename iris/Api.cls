@@ -4,11 +4,19 @@ Class Rush.Api Extends %CSP.REST
 XData UrlMap [ XMLNamespace = "http://www.intersystems.com/urlmap" ]
 {
 <Routes>
+  <Route Url="/ready" Method="GET" Call="Ready"/>
   <Route Url="/lots" Method="GET" Call="Lots"/>
   <Route Url="/brief" Method="GET" Call="Brief"/>
   <Route Url="/weather" Method="GET" Call="Weather"/>
   <Route Url="/weather/:step" Method="POST" Call="Poll"/>
 </Routes>
+}
+
+ClassMethod Ready() As %Status
+{
+    Set %response.ContentType="application/json"
+    Write "{""ready"":true}"
+    Quit 1
 }
 
 ClassMethod Lots() As %Status

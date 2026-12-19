@@ -10,15 +10,42 @@ def ensure(value, message):
         raise sco.ServiceError(message)
 
 
+def readiness():
+    """Compare two vendor resources, ObjectScript dispatch and the Python bridge."""
+    probes = [
+        ("data", sco.DATA + "/productinventories?productId=PART006&pageSize=1",
+         lambda b: isinstance(b, list) and bool(b)),
+        ("bi", sco.BI + "/kpi/definitions", lambda b: isinstance(b, list)),
+        ("dispatch", "/rush/ready", lambda b: b == {"ready": True}),
+        ("state", "/rush/weather", lambda b: isinstance(b, dict)),
+        ("brief", "/rush/brief", lambda b: isinstance(b, dict) and "suppliers" in b),
+    ]
+    failed = False
+    for label, path, valid in probes:
+        attempts = 6 if label == "data" else 1
+        for n in range(attempts):
+            try:
+                status, body = sco.request(path, timeout=8)
+                if not valid(body):
+                    raise sco.ServiceError(f"HTTP {status} shape")
+                print("PROBE", label, "HTTP", status, "json")
+                break
+            except sco.ServiceError as exc:
+                if n + 1 < attempts and str(exc) in (
+                        "dns", "refused", "reset", "HTTP 502 response", "HTTP 503 response"):
+                    time.sleep(2)
+                    continue
+                print("PROBE", label, str(exc))
+                if str(exc).startswith(("HTTP 401 ", "HTTP 403 ")) or str(exc) in (
+                        "dns", "refused", "timeout", "connection settings unreadable"):
+                    raise sco.ServiceError("Access check stopped") from None
+                failed = True
+                break
+    ensure(not failed, "REST readiness")
+
+
 def bootstrap():
-    for _ in range(30):
-        try:
-            sco.request("/rush/brief")
-            break
-        except (OSError, sco.ServiceError):
-            time.sleep(2)
-    else:
-        raise sco.ServiceError("REST readiness")
+    readiness()
     initial = sco.request("/rush/weather/0", "POST", {})[1]
     ensure(initial["sample"]["rh"] == 58, "First external sample")
     print("PASS FEED")

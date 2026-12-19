@@ -127,8 +127,15 @@ def main():
         configure()
         stage = "weather ingestion, Business KPIs and API verification"
         print(stage, flush=True)
+        active = command(COMPOSE + ["ps", "--status", "running", "--services"]).splitlines()
+        for service in ("sco", "webgateway", "desk"):
+            if service not in active:
+                raise RuntimeError("service not running " + service)
         result = command(COMPOSE + ["exec", "-T", "desk", "python", "-B", "app/check.py", "install"],
                          check=False)
+        for line in result.splitlines():
+            if re.fullmatch(r"PROBE (data|bi|dispatch|state|brief) [A-Za-z0-9_ ]{1,70}", line):
+                print("CHECK", line)
         for marker in ["FEED", "KPI", "BRIEF", "LOTS", "READY"]:
             if "PASS " + marker not in result:
                 hints = re.findall(r"CHECK [a-zA-Z0-9_ /.-]{1,100}", result)
