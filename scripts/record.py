@@ -18,7 +18,7 @@ FILES = """ .gitattributes .github/workflows/ce.yml .gitignore LICENSE README.md
 app/check.py app/decisions.py app/embedded.py app/sco.py app/server.py app/source.py app/weather.py
 compose.yaml iris/Api.cls iris/RushOrders.cls iris/RushWeather.cls iris/State.cls scripts/launch.py
 tests/test_policy.py web/app.js web/index.html web/style.css """.split()
-PIN = "d2a9a911dffe25788c87eaeec64cc82fcbf33d02b23a14cc2251b194d6d3f825"
+PIN = "66140fcb5aa53c4faaa96c355fcf511f33caf250c9901aea7e32d1a00f41cb11"
 WIDTH, HEIGHT, STRIP, FPS = 1440, 840, 120, 8
 LIMIT = 8 * 1024 * 1024 - 4096  # Leave room for a single-file ZIP header.
 MOVIE = "Rush-Desk-CE.mp4"

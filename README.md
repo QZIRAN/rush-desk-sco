@@ -2,9 +2,11 @@
 
 **TL;DR** — Start Monday with one screen for CrunchCo. Call the supplier with the most units still due, find the first shippable lot, and act on a humidity incident. Run `python3 -B scripts/launch.py` from a fresh Linux x64 clone with Docker Compose v2, then open [Rush Desk](http://127.0.0.1:8765). Orders and inventory use the December 11, 2026 close. Weather is an original, reproducible outdoor simulation. This is an evaluation build for InterSystems Supply Chain Orchestrator Community Edition.
 
+**[Watch Sam’s Monday shift on real SCO CE · 81 seconds](https://raw.githubusercontent.com/QZIRAN/rush-desk-sco/main/docs/Rush-Desk-CE.mp4)** · English captions, no audio. Sam checks an overdue order, chooses a lot and handles two humidity incidents. The outdoor weather is simulated. [Recording and verification](https://github.com/QZIRAN/rush-desk-sco/actions/runs/50520721429/job/155885258425).
+
 **Verified on SCO CE 2026.1-1.7.3.** A [fresh Ubuntu 24.04 run](https://github.com/QZIRAN/rush-desk-sco/actions/runs/50518556126/job/155878511509) of [the tested code](https://github.com/QZIRAN/rush-desk-sco/commit/df2b0081984294d1091e73aa346c24eb45c69ba2) passed 23 tests and the full CE walkthrough in 96 seconds on December 19, 2026 UTC. The runner removed the temporary deployment. The localhost link works after installation.
 
-The run checked all six supplier rates and due counts, IRIS lot selection and input errors, the desk HTTP brief, and two distinct SCO issues through closure. The KPI collection returned an unrecognized JSON shape. The checks used each named definition and its actual values. Browser interactions were checked separately with local CSV responses.
+The run checked all six supplier rates and due counts, IRIS lot selection and input errors, the desk HTTP brief, and two distinct SCO issues through closure. The KPI collection returned an unrecognized JSON shape. The checks used each named definition and its actual values. A [second fresh CE run](https://github.com/QZIRAN/rush-desk-sco/actions/runs/50520721429/job/155885258425) passed 29 tests, recorded 19 browser states and confirmed both incidents closed before cleanup.
 
 ## Install on a clean machine
 
@@ -76,9 +78,9 @@ RUSH_DATA=.runtime/data python3 -B -m unittest discover -s tests -v
 | Complete the Survey | | |
 | First Article on Developer Community | | |
 | Second Article on Developer Community | | |
-| Video | | |
+| Video | [Monday morning on SCO CE · 81 seconds](https://raw.githubusercontent.com/QZIRAN/rush-desk-sco/main/docs/Rush-Desk-CE.mp4) · [real application with a simulated outdoor feed](https://github.com/QZIRAN/rush-desk-sco/actions/runs/50520721429/job/155885258425) | + |
 
-Only the three rows marked + are submitted for review. The custom HTML dashboard has no external BI bonus claim.
+Only the four rows marked + are submitted for review. The custom HTML dashboard has no external BI bonus claim.
 
 ## Provenance
 
