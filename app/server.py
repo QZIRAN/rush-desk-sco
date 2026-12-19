@@ -53,7 +53,7 @@ class Desk(BaseHTTPRequestHandler):
                 name, mime = STATIC[url.path]
                 return self.send(200, (WEB / name).read_bytes(), mime)
             elif url.path == "/api/brief":
-                return self.send(200, sco.brief())
+                return self.send(200, sco.checked_brief())
             elif url.path == "/api/lots":
                 items = parse_qs(url.query, keep_blank_values=True).get("item", [])
                 return self.send(*sco.lookup(items[0] if len(items) == 1 else ""))

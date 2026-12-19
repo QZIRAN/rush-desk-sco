@@ -3,6 +3,7 @@ import base64
 from datetime import datetime, timezone
 import json
 import socket
+import math
 import re
 from pathlib import Path
 from threading import RLock
@@ -15,12 +16,17 @@ from decisions import WAREHOUSE, units
 BI = "/api/SC/scbi/v1"
 DATA = "/api/SC/scdata/v1"
 ORDERS = "RushOnTime"
+DUE = "RushDueOrders"
 HUMIDITY = "RushOutsideRH"
 lock = RLock()
 
 
 class ServiceError(Exception):
     pass
+
+
+class SupplierMismatch(ServiceError):
+    """Business reconciliation failed after an authenticated successful request."""
 
 
 class LocalOnly(HTTPRedirectHandler):
@@ -125,12 +131,14 @@ def definitions():
         return dict(name=name, label=label, description=label, baseObject=obj, type="DeepSee",
                     status="Active", issueKpi=False, watchingThreshold=watch,
                     warningThreshold=warn, deepseeKpiSpec=dict(namespace="SC", **spec))
-    yield make(ORDERS, "Due POs received in full by request date", "PurchaseOrder",
-               dict(cube="RushOrders", valueType="percentage", kpiMeasure="%COUNT",
-                    kpiConditions=["[outcome].[H1].[key].&[onTime]"],
-                    baseConditions=["[scope].[H1].[key].&[Due]"],
-                    kpiDimensions=[dict(name="supplier", label="Supplier",
-                                        cubeDimension="[supplier].[H1].[key]")]), 95, 85)
+    scope = dict(cube="RushOrders", valueType="raw",
+                 kpiConditions=["[scope].[H1].[key].&[Due]"],
+                 kpiDimensions=[dict(name="supplier", label="Supplier",
+                                     cubeDimension="[supplier].[H1].[key]")])
+    yield make(ORDERS, "On-time delivery percent of due POs", "PurchaseOrder",
+               dict(scope, kpiMeasure="onTimePercent"), 95, 85)
+    yield make(DUE, "Orders due by snapshot close", "PurchaseOrder",
+               dict(scope, kpiMeasure="%COUNT"), 250, 300)
     yield make(HUMIDITY, "Harrisburg outdoor relative humidity", "Location",
                dict(cube="RushWeather", valueType="raw", kpiMeasure="humidity",
                     kpiConditions=["[site].[H1].[key].&[" + WAREHOUSE + "]"],
@@ -157,20 +165,73 @@ def register():
 def values(name, by_supplier=False):
     suffix = "?expandDimension=supplier" if by_supplier else ""
     body = request(BI + "/kpi/values/" + name + suffix)[1]
-    rows = body.get("values", [])
-    if not rows or any(x.get("value") is None for x in rows):
-        raise ServiceError("No KPI values for " + name)
-    return {row.get("label", name): float(row["value"]) for row in rows}
+    error = SupplierMismatch if by_supplier else ServiceError
+    if not isinstance(body, dict):
+        raise error("Invalid KPI envelope " + name)
+    if body.get("kpiName", name) != name:
+        raise error("Unexpected KPI identity")
+    if by_supplier and body.get("expandDimension", "supplier") != "supplier":
+        raise error("Unexpected supplier dimension")
+    rows = body.get("values")
+    if not isinstance(rows, list) or not rows or any(not isinstance(x, dict)
+            or type(x.get("value")) not in (str, float, int) for x in rows):
+        raise error("No KPI values for " + name)
+    if len(rows) != (6 if by_supplier else 1):
+        raise error(f"{name} unexpected member count {len(rows)}")
+    result = {}
+    for row in rows:
+        label = str(row.get("label", name)).strip()
+        try:
+            number = float(row["value"])
+        except (ValueError, TypeError):
+            raise error("Non-numeric KPI " + name) from None
+        if not math.isfinite(number) or label in result:
+            raise error("Invalid or duplicate KPI " + name)
+        result[label] = number
+    return result
+
+
+def align(rows, suppliers, measure):
+    keys = {g["id"].casefold(): g["id"] for g in suppliers}
+    names = {g["name"].casefold(): g["id"] for g in suppliers if g.get("name")}
+    if len(keys) != 6 or len(suppliers) != 6 or len(names) != sum(bool(g.get("name")) for g in suppliers):
+        raise SupplierMismatch("Ambiguous supplier directory")
+    result = {}
+    for label, number in rows.items():
+        key = label.strip().casefold()
+        match = re.fullmatch(r"(?:\[supplier\]\.\[h1\]\.\[key\]\.)?&?\[(sup-\d+)\]", key)
+        if match:
+            key = match[1]
+        uid = keys.get(key) or names.get(key)
+        if not uid or uid in result:
+            raise SupplierMismatch(f"{measure} matched {len(result)} of {len(rows)} labels")
+        result[uid] = number
+    if len(result) != len(suppliers):
+        raise SupplierMismatch(f"{measure} member count {len(rows)}")
+    return result
 
 
 def brief():
     body = request("/rush/brief")[1]
-    rates = values(ORDERS, True)
-    for supplier in body["suppliers"]:
-        rate = rates.get(supplier["id"])
-        if rate is None or abs(rate - supplier["rate"]) > 0.06:
-            raise ServiceError("Supplier KPI did not reconcile")
+    suppliers = body["suppliers"]
+    rates = align(values(ORDERS, True), suppliers, ORDERS)
+    for supplier in suppliers:
+        uid = supplier["id"]
+        rate = rates[uid]
+        if not 0 <= rate <= 100 or abs(rate - supplier["rate"]) > 0.06:
+            raise SupplierMismatch(f"Rate mismatch expected {supplier['rate']} actual {rate:.4f}")
         supplier["kpi"] = round(rate, 2)
+    return body
+
+
+def checked_brief():
+    body = brief()
+    suppliers = body["suppliers"]
+    due = align(values(DUE, True), suppliers, DUE)
+    for supplier in suppliers:
+        count = due[supplier["id"]]
+        if count != supplier["due"]:
+            raise SupplierMismatch(f"Due count mismatch expected {supplier['due']} actual {count:.3f}")
     return body
 
 

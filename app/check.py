@@ -78,7 +78,7 @@ def bootstrap():
 
 
 def baseline():
-    body = sco.brief()
+    body = sco.checked_brief()
     groups = body["suppliers"]
     ensure(len(groups) == 6 and sum(g["due"] for g in groups) == 1267
            and sum(g["onTime"] for g in groups) == 1006
@@ -127,17 +127,29 @@ def storm():
     print("PASS two independent closed SCO issues")
 
 
+def verify(mode):
+    if mode in ("install", "install-ci"):
+        bootstrap()
+    else:
+        lot_checks()
+    try:
+        baseline()
+    except sco.SupplierMismatch as exc:
+        if mode == "install-ci":
+            # Only an authenticated business mismatch allows the independent
+            # weather test to proceed. The failed supplier check still fails CI.
+            print("CHECK", str(exc))
+            storm()
+        raise
+    if mode == "storm":
+        storm()
+    print("PASS READY")
+
+
 if __name__ == "__main__":
     try:
         mode = sys.argv[1] if len(sys.argv) > 1 else "baseline"
-        if mode == "install":
-            bootstrap()
-        else:
-            lot_checks()
-        baseline()
-        if mode == "storm":
-            storm()
-        print("PASS READY")
+        verify(mode)
     except Exception as exc:
         print("CHECK", str(exc) if isinstance(exc, sco.ServiceError) else type(exc).__name__)
         sys.exit(1)

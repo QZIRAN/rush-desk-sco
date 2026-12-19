@@ -26,6 +26,12 @@ ClassMethod Population(id As %String) As %String
     Quit $Select(..Outcome(id)="Excluded":"Future",1:"Due")
 }
 
+ClassMethod TimelyPercent(id As %String) As %Numeric
+{
+    // Each due PO contributes exactly one score. The cube filters out future POs.
+    Quit $Select(..Outcome(id)="onTime":100,1:0)
+}
+
 ClassMethod Risk(id As %String) As %String
 {
     Quit $Select(id="LOC-WARE-001":..Fetch("risk"),1:"Elsewhere")

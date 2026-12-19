@@ -217,9 +217,57 @@ class AnalyticsContract(unittest.TestCase):
                 with self.assertRaises(sco.ServiceError):
                     sco.register()
                 self.assertEqual(client.call_count, 2)
-        results = [(201, {}), (200, {"name": sco.ORDERS}), (201, {}), (200, [{"name": sco.HUMIDITY}])]
+        results = [(201, {}), (200, {"name": sco.ORDERS}), (201, {}), (200, {"name": sco.DUE}),
+                   (201, {}), (200, [{"name": sco.HUMIDITY}])]
         with patch("sco.request", side_effect=results), redirect_stdout(io.StringIO()):
             sco.register()
+
+
+class SupplierGuard(unittest.TestCase):
+    def test_exact_members_not_positional_alignment(self):
+        import sco
+        from unittest.mock import patch
+        suppliers = [dict(id=f"SUP-{i:04d}", name=f"Supplier {i}", rate=90-i, due=i)
+                     for i in range(1, 7)]
+        rates = [dict(label=g["id"], value=g["rate"]) for g in suppliers]
+        due = [dict(label=g["id"], value=g["due"]) for g in suppliers]
+
+        def result(entries, denominators=due, dimension="supplier"):
+            replies = [(200, {"suppliers": suppliers}),
+                       (200, {"values": entries, "expandDimension": dimension}),
+                       (200, {"values": denominators})]
+            with patch("sco.request", side_effect=replies):
+                return sco.checked_brief()["suppliers"]
+
+        self.assertEqual([g["kpi"] for g in result(rates[::-1], due[::-1])], list(range(89, 83, -1)))
+        for entries in (rates[1:], rates + rates[:1], [dict(rates[0], value=0)] + rates,
+                        rates + [dict(label="SUP-9999", value=1)],
+                        [dict(rates[0], label="SUP-9999")] + rates[1:],
+                        [dict(rates[0], label="Supplier 2")] + rates[1:],
+                        [dict(rates[0], value=rates[1]["value"]),
+                         dict(rates[1], value=rates[0]["value"])] + rates[2:]):
+            with self.assertRaises(sco.ServiceError):
+                result(entries)
+        for value in ("NaN", "inf", float("-inf"), None, False, -1, 89.1):
+            with self.assertRaises(sco.ServiceError):
+                result([dict(rates[0], value=value)] + rates[1:])
+        with self.assertRaises(sco.ServiceError):
+            result(rates, [dict(due[0], value=2)] + due[1:])
+        with self.assertRaises(sco.ServiceError):
+            result(rates, dimension="other")
+
+    def test_storm_is_independent_only_after_business_mismatch(self):
+        from unittest.mock import patch
+        from contextlib import redirect_stdout
+        import io
+        import check
+        import sco
+        for error, expected in [(sco.SupplierMismatch("values"), 1), (sco.ServiceError("HTTP 403"), 0)]:
+            with patch("check.bootstrap"), patch("check.baseline", side_effect=error), \
+                    patch("check.storm") as storm, redirect_stdout(io.StringIO()):
+                with self.assertRaises(sco.ServiceError):
+                    check.verify("install-ci")
+                self.assertEqual(storm.call_count, expected)
 
 
 class Orders(unittest.TestCase):

@@ -20,6 +20,7 @@ XData Cube [ XMLNamespace = "http://www.intersystems.com/deepsee" ]
     </hierarchy>
   </dimension>
 
+  <measure name="onTimePercent" sourceExpression="##class(Rush.State).TimelyPercent(%source.uid)" aggregate="AVG" type="number"/>
 </cube>
 }
 

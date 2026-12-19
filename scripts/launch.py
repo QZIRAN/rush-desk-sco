@@ -145,12 +145,16 @@ def main():
         for service in ("sco", "webgateway", "desk"):
             if service not in active:
                 raise RuntimeError("service not running " + service)
-        result = command(COMPOSE + ["exec", "-T", "desk", "python", "-B", "app/check.py", "install"],
+        mode = "install-ci" if os.environ.get("GITHUB_ACTIONS") == "true" else "install"
+        result = command(COMPOSE + ["exec", "-T", "desk", "python", "-B", "app/check.py", mode],
                          check=False)
         for line in result.splitlines():
             if re.fullmatch(r"PROBE (data|bi|dispatch|state|brief) [A-Za-z0-9_ ]{1,70}", line):
                 print("CHECK", line)
-            elif line in ("CHECK registered RushOnTime", "CHECK registered RushOutsideRH"):
+            elif re.fullmatch(r"PASS weather \d{1,2} (open|close|monitor|continue|duplicate|stale) \d{1,3}", line):
+                print(line)
+            elif line in ("PASS two independent closed SCO issues", "CHECK registered RushOnTime", "CHECK registered RushDueOrders",
+                         "CHECK registered RushOutsideRH"):
                 print(line)
         for marker in ["LOTS", "FEED", "KPI", "BRIEF", "READY"]:
             if "PASS " + marker not in result:
