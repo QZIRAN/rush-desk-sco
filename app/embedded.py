@@ -4,7 +4,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
 
 import iris
 
-from decisions import index, lots, supplier_report, transition
+from decisions import expiration, index, lots, supplier_report, transition, units
 from source import FIELDS, load, query
 
 state = iris.cls("Rush.State")
@@ -23,13 +23,22 @@ def install():
     if state.Fetch("installed") == "yes":
         return {"ready": True}
     original = load(iris.sql, "/rush/data")
-    state.Put("expiry", dump(original))
     source = {name: query(iris.sql, name, original=original) for name in FIELDS}
     groups, facts = supplier_report(source)
     for key, result in facts.items():
         state.Classify(key, result)
     build("RushOrders")
     products = index(source["Product"])
+    # This immutable warehouse close is projected from SC_Data readback. The
+    # authenticated web worker needs no direct SQL grants on the vendor tables.
+    inventory = {}
+    for row in source["ProductInventory"]:
+        record = {key: row[key] for key in ("uid", "productId", "siteLocationId", "quantityUom")}
+        record.update(quantity=units(row["quantity"]), quantityReserved=units(row["quantityReserved"] or 0),
+                      expirationDate=expiration(row["expirationDate"], row.get("originalExpiry")))
+        inventory.setdefault(row["productId"], []).append(record)
+    state.Put("catalog", dump({k: {"name": v["name"]} for k, v in products.items()}))
+    state.Put("inventory", dump(inventory))
     items = []
     for code in sorted(products):
         _, result = lots(code, products, source["ProductInventory"])
@@ -80,9 +89,9 @@ def run(task, arg):
             return "200" + state.Fetch("brief")
         elif task == "lots":
             arg = arg or ""
-            code, body = lots(arg, index(query(iris.sql, "Product")),
-                              query(iris.sql, "ProductInventory", arg, json.loads(state.Fetch("expiry")))
-                              if len(arg) <= 40 else [])
+            catalog = json.loads(state.Fetch("catalog"))
+            inventory = json.loads(state.Fetch("inventory"))
+            code, body = lots(arg, catalog, inventory.get(arg, []))
         elif task == "weather":
             return "200" + (state.Fetch("weather") or "{}")
         elif task == "poll":

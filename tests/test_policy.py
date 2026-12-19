@@ -287,6 +287,22 @@ class Inventory(unittest.TestCase):
         row = dict(self.row("Z", "2027-01-01"), originalExpiry="2027-01-02 12:46:00")
         self.assertIsNone(lots("X", self.products, [row])[1]["pick"])
 
+    def test_sco_readback_must_match_requested_item(self):
+        import sco
+        rows = [self.row("A", q=10, reserved=3)]
+        body = lots("X", self.products, rows)[1]
+        reference = rows + [{"productId": "Y"} for _ in range(119)]
+        sco.verify_inventory("X", body, reference)
+        sco.verify_inventory("X", body, [dict(rows[0], expirationDate="2027-01-02T00:00:00Z")]
+                             + reference[1:])
+        for update in ({"uid": "B"}, {"quantity": 9}, {"quantityReserved": 4},
+                       {"expirationDate": "2027-01-02 00:01:00"},
+                       {"expirationDate": "2027-01-03"}, {"siteLocationId": "OTHER"}):
+            with self.assertRaises(sco.ServiceError):
+                sco.verify_inventory("X", body, [dict(rows[0], **update)] + reference[1:])
+        with self.assertRaises(sco.ServiceError):
+            sco.verify_inventory("X", body, rows)
+
     def test_errors(self):
         for code in ("", "a/b", "x'", None, "X" * 41):
             self.assertEqual(lots(code, self.products, [])[0], 400)

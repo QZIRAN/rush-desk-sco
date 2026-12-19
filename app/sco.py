@@ -1,5 +1,6 @@
 """SCO client used by the single-process desk. All writes target the private CE network."""
 import base64
+from datetime import datetime, timezone
 import json
 import socket
 import re
@@ -9,7 +10,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from decisions import WAREHOUSE
+from decisions import WAREHOUSE, units
 
 BI = "/api/SC/scbi/v1"
 DATA = "/api/SC/scdata/v1"
@@ -173,8 +174,46 @@ def brief():
     return body
 
 
+def expiry_agrees(value, lot):
+    if not value:
+        return not lot["expiresAt"]
+    stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if stamp.tzinfo:
+        stamp = stamp.astimezone(timezone.utc).replace(tzinfo=None)
+    if len(value) == 10:
+        return stamp.date().isoformat() == lot["expires"]
+    return stamp.isoformat() == lot["expiresAt"]
+
+
+def verify_inventory(item, body, rows):
+    """Do not release a snapshot pick if the authorized SCO Data API disagrees."""
+    if not isinstance(rows, list) or len(rows) != 120:
+        raise ServiceError("SCO inventory population")
+    remaining = {lot["uid"]: lot for lot in body["lots"]}
+    for row in rows:
+        if row.get("siteLocationId") != WAREHOUSE or row.get("productId") != item:
+            continue
+        available = max(0, units(row["quantity"]) - units(row.get("quantityReserved") or 0))
+        if not available:
+            continue
+        lot = remaining.pop(row["uid"], None)
+        if not lot or lot["quantity"] != available:
+            raise ServiceError("SCO inventory quantity mismatch")
+        if not expiry_agrees(row.get("expirationDate"), lot):
+            raise ServiceError("SCO inventory expiry mismatch")
+    if remaining:
+        raise ServiceError("SCO inventory lot missing")
+
+
 def lookup(item):
-    return request("/rush/lots?item=" + quote(item, safe=""), allowed=(400, 404))
+    status, body = request("/rush/lots?item=" + quote(item, safe=""), allowed=(400, 404))
+    if status == 200 or body.get("error") in ("out_of_stock", "no_eligible_lot"):
+        _, rows = request(DATA + "/productinventories?pageSize=1000")
+        try:
+            verify_inventory(item, body, rows)
+        except (ValueError, TypeError, KeyError, AttributeError, ArithmeticError):
+            raise ServiceError("Invalid inventory data") from None
+    return status, body
 
 
 def reconcile(current):
