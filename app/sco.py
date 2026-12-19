@@ -61,7 +61,7 @@ def request(path, method="GET", body=None, allowed=(), timeout=60):
     if not path.startswith(("/rush/", BI + "/", DATA + "/")):
         raise ServiceError("route denied")
     try:
-        auth = base64.b64encode(Path("/run/ce.txt").read_bytes()).decode()
+        auth = base64.b64encode(Path("/run/rush/access").read_bytes()).decode()
     except OSError:
         raise ServiceError("connection settings unreadable") from None
     headers = {"Authorization": "Basic " + auth, "Accept": "application/json",

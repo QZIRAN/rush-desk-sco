@@ -73,6 +73,62 @@ class SqlColumns(unittest.TestCase):
         self.assertEqual(FIELDS["ProductInventory"]["uid"], "id")
 
 
+class ServiceIdentity(unittest.TestCase):
+    def test_ephemeral_provisioning_does_not_log_or_use_arguments(self):
+        from unittest.mock import patch
+        from contextlib import redirect_stdout, redirect_stderr
+        import io
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+        import launch
+
+        marker = "offline_only_sentinel"
+        for mode in ("create_error", "transfer_error", "success"):
+            capture = io.StringIO()
+            def command(args, data=None, **kwargs):
+                self.assertNotIn(marker, " ".join(args))
+                self.assertIn(marker, data)
+                if "sco" in args:
+                    self.assertIn("SC_SC_API_CRUD,SC_SC_API_Analytics", data)
+                    self.assertNotIn("%All", data)
+                    self.assertNotIn(".Modify(", data)
+                    return marker if mode == "create_error" else marker + "RUSH:SERVICE"
+                self.assertIn("O_EXCL", args[-1])
+                self.assertIn("0o600", args[-1])
+                if mode == "transfer_error":
+                    raise RuntimeError("command returned 1")
+                return ""
+            with patch("launch.command", side_effect=command) as invoked, \
+                    patch("launch.secrets.token_hex", return_value=marker), \
+                    redirect_stdout(capture), redirect_stderr(capture):
+                if mode == "success":
+                    launch.provision()
+                else:
+                    with self.assertRaises(RuntimeError) as caught:
+                        launch.provision()
+                    self.assertNotIn(marker, str(caught.exception))
+            self.assertNotIn(marker, capture.getvalue())
+            self.assertEqual(invoked.call_count, 1 if mode == "create_error" else 2)
+
+
+    def test_failed_fresh_boot_is_cleaned_existing_project_is_untouched(self):
+        import io
+        from unittest.mock import patch
+        from contextlib import redirect_stdout
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+        import launch
+        for existing in (False, True):
+            commands = []
+            def command(args, **kwargs):
+                commands.append(args)
+                return "existing" if existing and "ps" in args else ""
+            with patch("launch.command", side_effect=command), patch("launch.sources"), \
+                    patch("launch.configure", side_effect=RuntimeError("unavailable")), \
+                    patch("sys.argv", ["launch.py"]), redirect_stdout(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    launch.main()
+            self.assertEqual(any("down" in args for args in commands), not existing)
+
+
 class GatewayChecks(unittest.TestCase):
     def test_transport_and_response_categories(self):
         import io

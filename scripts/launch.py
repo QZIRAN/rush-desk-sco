@@ -1,5 +1,6 @@
 """Fresh Linux x64 installation. No shell evaluation and no login or token required."""
-import hashlib
+from datetime import date, timedelta
+import secrets
 import os
 from pathlib import Path
 import re
@@ -7,13 +8,11 @@ import shutil
 import subprocess
 import sys
 import time
-from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMP = ROOT / ".runtime"
 DATA = "90f15b90705043aab2cd79092db925acc3604a62"
 CE = "6e0119435e209739f59cb325ce68c5f5433b1f76"
-WB = "2e003fbb2f98327d1b5c00f7d922e74fb4e9c4a8"
 COMPOSE = ["docker", "compose"]
 os.environ["GIT_TERMINAL_PROMPT"] = "0"
 
@@ -52,19 +51,6 @@ def sources(data_only=False):
     shutil.copytree(base / "webgateway", gateway, dirs_exist_ok=True)
     (gateway / "durable").mkdir(exist_ok=True)
     (gateway / "durable").chmod(0o777)  # ephemeral gateway writes below private .runtime
-    url = "https://raw.githubusercontent.com/intersystems-community/sco-workbench/" + WB + "/.env.example"
-    with urlopen(url, timeout=40) as response:
-        raw = response.read()
-    blob = b"blob " + str(len(raw)).encode() + b"\0" + raw
-    if hashlib.sha1(blob).hexdigest() != "6d08543d0b7724ffd2232473d90eb686647775e5":
-        raise RuntimeError("unexpected public CE defaults")
-    env = dict(line.split("=", 1) for line in raw.decode().splitlines()
-               if line.startswith(("SCO_USER=", "SCO_PASSWORD=")))
-    private = TEMP / "ce.txt"
-    if private.exists():
-        private.chmod(0o600)
-    private.write_text(env["SCO_USER"].strip() + ":" + env["SCO_PASSWORD"].strip())
-    private.chmod(0o444)  # bind-mounted read-only into the unprivileged desk process
 
 
 def session(ns, lines, timeout=240):
@@ -77,6 +63,29 @@ def require(text, marker):
         codes = sorted(set(re.findall(r"#[0-9]{2,7}|<[A-Z ]{3,30}>", text)))
         detail = re.findall(r'"(?:error|function|line|table|code|row|phase|reason)":"?[-a-zA-Z_0-9]+', text)
         raise RuntimeError("IRIS check failed " + marker + " " + " ".join((codes + detail)[:10]))
+
+
+def provision():
+    """Only inside a fresh project. Never modify an existing user or log session output."""
+    account = "RushDeskService"
+    expiry = (date.today() + timedelta(days=2)).isoformat()
+    password = "Rq7!" + secrets.token_hex(20)
+    # The session receives the value via stdin. No process arguments contain it.
+    result = session("%SYS", [
+        'set roles="SC_SC_API_CRUD,SC_SC_API_Analytics"',
+        'read temporary',
+        password,
+        f'set sc=##class(Security.Users).Create("{account}",roles,temporary,"","SC","","{expiry}",0,1)',
+        'kill temporary',
+        'if $system.Status.IsOK(sc) write "RUSH:", "SERVICE",!'])
+    if "RUSH:SERVICE" not in result:
+        raise RuntimeError("temporary SC API identity unavailable")
+    inject = ("import os,sys; fd=os.open('/run/rush/access',"
+              "os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600); "
+              "os.write(fd,sys.stdin.buffer.read()); os.close(fd)")
+    command(COMPOSE + ["exec", "-T", "desk", "python", "-B", "-c", inject],
+            data=account + ":" + password, timeout=30)
+    print("PASS temporary SC API identity")
 
 
 def configure():
@@ -93,12 +102,15 @@ def configure():
             'if $system.Status.IsError(sc) do $system.Status.DisplayError(sc)',
             'if $system.Status.IsOK(sc) write "RUSH:", "COMPILED",!'])
         require(result, "RUSH:COMPILED")
+    provision()
     print("Create password-protected IRIS REST application", flush=True)
     result = session("%SYS", [
         'set p("NameSpace")="SC",p("DispatchClass")="Rush.Api",p("Enabled")=1,p("AutheEnabled")=32',
+        'set p("Resource")="SC_Data_API"',
         'set sc=##class(Security.Applications).Create("/rush",.p)',
         'if $system.Status.IsError(sc) do $system.Status.DisplayError(sc)',
-        'if $system.Status.IsOK(sc) write "RUSH:", "REST",!'])
+        'if $system.Status.IsOK(sc) set sc=##class(Security.Applications).Get("/rush",.actual)',
+        'if $system.Status.IsOK(sc),$get(actual("AutheEnabled"))=32,$get(actual("Resource"))="SC_Data_API" write "RUSH:", "REST",!'])
     require(result, "RUSH:REST")
     print("Load SC_Data and build RushOrders", flush=True)
     result = session("SC", ['write "RUSH:",##class(Rush.State).Run("install"),!'])
@@ -112,6 +124,7 @@ def main():
         print("Verified pinned contest checkout")
         return
     stage = "Docker Compose v2 and clean project"
+    owned = False
     try:
         command(COMPOSE + ["version"])
         if command(COMPOSE + ["ps", "-aq"]).strip():
@@ -122,6 +135,7 @@ def main():
         print(stage, flush=True)
         command(COMPOSE + ["pull"], timeout=720)
         stage = "start private CE"
+        owned = True
         command(COMPOSE + ["up", "-d", "sco", "webgateway", "desk"])
         stage = "IRIS bootstrap"
         configure()
@@ -142,7 +156,13 @@ def main():
                 raise RuntimeError(marker + " " + " ".join(hints[:3]))
             print("PASS " + marker)
         print("Open http://127.0.0.1:8765")
-    except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+    except (RuntimeError, OSError, subprocess.SubprocessError, KeyboardInterrupt) as exc:
+        if owned:
+            try:
+                command(COMPOSE + ["down", "-v"], timeout=120)
+                print("Removed temporary evaluation containers")
+            except (RuntimeError, OSError, subprocess.SubprocessError):
+                print("Cleanup incomplete. Run docker compose down -v in this project.")
         print("STOP at", stage, str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__)
         sys.exit(1)
 

@@ -34,7 +34,8 @@ services:
       - ./app:/rush/app:ro
       - ./web:/rush/web:ro
       - ./tests:/rush/tests:ro
-      - ./.runtime/ce.txt:/run/ce.txt:ro
+    tmpfs:
+      - /run/rush:rw,noexec,nosuid,nodev,uid=65534,gid=65534,mode=0700,size=64k
     working_dir: /rush
     command: ["python", "-B", "app/server.py"]
 networks:
