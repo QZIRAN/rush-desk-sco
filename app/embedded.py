@@ -79,6 +79,7 @@ def run(task, arg):
         elif task == "brief":
             return "200" + state.Fetch("brief")
         elif task == "lots":
+            arg = arg or ""
             code, body = lots(arg, index(query(iris.sql, "Product")),
                               query(iris.sql, "ProductInventory", arg, json.loads(state.Fetch("expiry")))
                               if len(arg) <= 40 else [])

@@ -2,6 +2,7 @@
 import base64
 import json
 import socket
+import re
 from pathlib import Path
 from threading import RLock
 from urllib.error import HTTPError, URLError
@@ -57,6 +58,25 @@ def private_hint(exc):
     return "response"
 
 
+def check_envelope(body):
+    """HTTP success can still carry a SCO error. Only expose fixed diagnostics."""
+    if not isinstance(body, dict):
+        return
+    fields = {str(k).lower(): v for k, v in body.items()}
+    failed = (fields.get("error") or fields.get("errors") or fields.get("exception")
+              or str(fields.get("status", "")).lower() in ("error", "failed", "failure", "denied")
+              or fields.get("success") is False)
+    text = str(body).lower()
+    if not failed and not (fields.get("message") and any(term in text for term in (
+            "error", "failure", "unauthorized", "permission", "protect", "denied", "forbidden"))):
+        return
+    reason = next((s for s in ("protect", "privilege", "permission", "unauthorized", "denied",
+                                "forbidden", "invalid", "missing", "duplicate", "not found", "mdx")
+                   if s in text), "error")
+    match = re.search(r"#(\d{1,6})\b", text)
+    raise ServiceError("SCO " + reason + (" code " + match[1] if match else ""))
+
+
 def request(path, method="GET", body=None, allowed=(), timeout=60):
     if not path.startswith(("/rush/", BI + "/", DATA + "/")):
         raise ServiceError("route denied")
@@ -74,7 +94,10 @@ def request(path, method="GET", body=None, allowed=(), timeout=60):
             try:
                 if not raw.strip() and method == "GET":
                     raise ServiceError(f"HTTP {response.status} empty")
-                return response.status, json.loads(raw) if raw.strip() else {}
+                parsed = json.loads(raw) if raw.strip() else {}
+                if path.startswith((BI + "/", DATA + "/")):
+                    check_envelope(parsed)
+                return response.status, parsed
             except ValueError:
                 raise ServiceError(f"HTTP {response.status} nonjson") from None
     except HTTPError as exc:
@@ -83,6 +106,13 @@ def request(path, method="GET", body=None, allowed=(), timeout=60):
                 return exc.code, json.load(exc)
             except ValueError:
                 return exc.code, {}
+        if path.startswith((BI + "/", DATA + "/")) and exc.code in (400, 500):
+            try:
+                check_envelope(json.load(exc))
+            except ServiceError as error:
+                raise ServiceError(f"HTTP {exc.code} {error}") from None
+            except (ValueError, OSError):
+                pass
         hint = private_hint(exc) if path.startswith("/rush/") and exc.code == 500 else "response"
         raise ServiceError(f"HTTP {exc.code} {hint}") from None
     except OSError as exc:
@@ -110,13 +140,17 @@ def register():
     path = BI + "/kpi/definitions"
     for spec in definitions():
         key = path + "/" + spec["name"]
-        status, existing = request(key, allowed=(404,))
-        if status == 404:
+        # Registration only runs in a new instance. POST once, never overwrite.
+        try:
             request(path, "POST", spec)
-        elif existing.get("name") != spec["name"]:
-            raise ServiceError("Unexpected KPI definition")
-        if request(key)[1].get("name") != spec["name"]:
-            raise ServiceError("KPI readback failed")
+            found = request(key)[1]
+        except ServiceError as exc:
+            raise ServiceError(spec["name"] + " registration " + str(exc)) from None
+        if isinstance(found, list) and len(found) == 1:
+            found = found[0]
+        if not isinstance(found, dict) or found.get("name") != spec["name"]:
+            raise ServiceError(spec["name"] + " named readback failed")
+        print("CHECK registered", spec["name"])
 
 
 def values(name, by_supplier=False):

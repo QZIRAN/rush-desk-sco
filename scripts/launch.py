@@ -150,10 +150,12 @@ def main():
         for line in result.splitlines():
             if re.fullmatch(r"PROBE (data|bi|dispatch|state|brief) [A-Za-z0-9_ ]{1,70}", line):
                 print("CHECK", line)
-        for marker in ["FEED", "KPI", "BRIEF", "LOTS", "READY"]:
+            elif line in ("CHECK registered RushOnTime", "CHECK registered RushOutsideRH"):
+                print(line)
+        for marker in ["LOTS", "FEED", "KPI", "BRIEF", "READY"]:
             if "PASS " + marker not in result:
                 hints = re.findall(r"CHECK [a-zA-Z0-9_ /.-]{1,100}", result)
-                raise RuntimeError(marker + " " + " ".join(hints[:3]))
+                raise RuntimeError(marker + " " + " ".join(hints[-2:]))
             print("PASS " + marker)
         print("Open http://127.0.0.1:8765")
     except (RuntimeError, OSError, subprocess.SubprocessError, KeyboardInterrupt) as exc:

@@ -15,7 +15,6 @@ def readiness():
     probes = [
         ("data", sco.DATA + "/productinventories?productId=PART006&pageSize=1",
          lambda b: isinstance(b, list) and bool(b)),
-        ("bi", sco.BI + "/kpi/definitions", lambda b: isinstance(b, list)),
         ("dispatch", "/rush/ready", lambda b: b == {"ready": True}),
         ("state", "/rush/weather", lambda b: isinstance(b, dict)),
         ("brief", "/rush/brief", lambda b: isinstance(b, dict) and "suppliers" in b),
@@ -36,7 +35,7 @@ def readiness():
                     time.sleep(2)
                     continue
                 print("PROBE", label, str(exc))
-                if str(exc).startswith(("HTTP 401 ", "HTTP 403 ")) or str(exc) in (
+                if str(exc).startswith(("HTTP 401 ", "HTTP 403 ", "SCO ")) or str(exc) in (
                         "dns", "refused", "timeout", "connection settings unreadable"):
                     raise sco.ServiceError("Access check stopped") from None
                 failed = True
@@ -44,8 +43,32 @@ def readiness():
     ensure(not failed, "REST readiness")
 
 
+def analytics_control():
+    # No list schema is specified for the collection. Identity and values are
+    # validated separately by the named definition and value endpoints.
+    status, body = sco.request(sco.BI + "/kpi/definitions", timeout=8)
+    sco.check_envelope(body)
+    if body is None or body == {} or body == []:
+        kind = "empty"
+    elif isinstance(body, list) and all(isinstance(x, dict) and x.get("name") for x in body):
+        kind = "definitions"
+    elif isinstance(body, dict) and any(isinstance(body.get(k), list)
+                                        for k in ("definitions", "kpiDefinitions", "items")):
+        kind = "collection"
+    elif isinstance(body, (dict, list)):
+        # Unspecified envelopes supply no evidence of a working KPI.
+        kind = "unrecognized"
+    else:
+        kind = "invalid"
+    print("PROBE bi HTTP", status, kind)
+    ensure(status == 200 and kind != "invalid", "BI control")
+    return kind
+
+
 def bootstrap():
     readiness()
+    lot_checks()
+    analytics_control()
     initial = sco.request("/rush/weather/0", "POST", {})[1]
     ensure(initial["sample"]["rh"] == 58, "First external sample")
     print("PASS FEED")
@@ -62,6 +85,9 @@ def baseline():
            and sum(g["missing"] for g in groups) == 32
            and body["rows"]["ProductInventory"] == 120, "Snapshot totals")
     print("PASS BRIEF")
+
+
+def lot_checks():
     for item, stamp, qty in [("PART004", "2027-01-04T16:46:00", 93),
                             ("PART006", "2027-01-10T12:46:00", 250)]:
         code, result = sco.lookup(item)
@@ -106,6 +132,8 @@ if __name__ == "__main__":
         mode = sys.argv[1] if len(sys.argv) > 1 else "baseline"
         if mode == "install":
             bootstrap()
+        else:
+            lot_checks()
         baseline()
         if mode == "storm":
             storm()

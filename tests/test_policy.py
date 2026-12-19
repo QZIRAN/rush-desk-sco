@@ -179,13 +179,47 @@ class GatewayChecks(unittest.TestCase):
         import check
         import sco
         out = io.StringIO()
-        responses = [(200, [{}]), (200, []), (200, {"ready": True}), (200, {}),
+        responses = [(200, [{}]), (200, {"ready": True}), (200, {}),
                      sco.ServiceError("HTTP 500 iris_dispatch")]
         with patch("sco.request", side_effect=responses):
             with redirect_stdout(out), self.assertRaises(sco.ServiceError):
                 check.readiness()
         self.assertIn("PROBE data HTTP 200 json", out.getvalue())
         self.assertIn("PROBE brief HTTP 500 iris_dispatch", out.getvalue())
+
+
+class AnalyticsContract(unittest.TestCase):
+    def test_collection_is_only_a_connectivity_check(self):
+        from unittest.mock import patch
+        from contextlib import redirect_stdout
+        import io
+        import check
+        import sco
+        for body, kind in [([], "empty"), ({}, "empty"), (None, "empty"),
+                           ({"definitions": []}, "collection"), ({"other": 1}, "unrecognized"),
+                           ([{"name": "X"}], "definitions")]:
+            with patch("sco.request", return_value=(200, body)), redirect_stdout(io.StringIO()):
+                self.assertEqual(check.analytics_control(), kind)
+        for body in (True, "unexpected", {"Status": "Error", "Message": "private"},
+                     {"error": "unauthorized"}, {"Message": "Access denied"}, {"errors": [{"error": "private"}]}):
+            with patch("sco.request", return_value=(200, body)), redirect_stdout(io.StringIO()):
+                with self.assertRaises(sco.ServiceError) as caught:
+                    check.analytics_control()
+                self.assertNotIn("private", str(caught.exception))
+
+    def test_named_readback_is_mandatory(self):
+        from unittest.mock import patch
+        from contextlib import redirect_stdout
+        import io
+        import sco
+        for body in (None, {}, [], {"name": "unrelated"}):
+            with patch("sco.request", side_effect=[(201, {}), (200, body)]) as client:
+                with self.assertRaises(sco.ServiceError):
+                    sco.register()
+                self.assertEqual(client.call_count, 2)
+        results = [(201, {}), (200, {"name": sco.ORDERS}), (201, {}), (200, [{"name": sco.HUMIDITY}])]
+        with patch("sco.request", side_effect=results), redirect_stdout(io.StringIO()):
+            sco.register()
 
 
 class Orders(unittest.TestCase):
