@@ -1,0 +1,100 @@
+name: Record the Rush Desk walkthrough
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: rush-desk-ce
+  cancel-in-progress: false
+jobs:
+  record:
+    if: github.repository == 'QZIRAN/rush-desk-sco' && github.ref == 'refs/heads/main' && github.actor == 'QZIRAN' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Read the public commit without credentials
+        shell: bash
+        run: |
+          set -eu
+          test "$(df -Pk . | awk 'NR==2 {print $4}')" -ge 10485760
+          git init -q
+          git fetch -q --depth 1 https://github.com/QZIRAN/rush-desk-sco.git "$GITHUB_SHA"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B scripts/record.py --verify-source
+      - name: Reconcile the official snapshot and test the release checks
+        run: |
+          python3 -B scripts/launch.py --data-only
+          RUSH_DATA=.runtime/data python3 -B -m unittest discover -s tests
+          node --check web/app.js
+      - name: Prepare isolated recording tools
+        shell: bash
+        run: |
+          set -eu
+          test -x /usr/bin/google-chrome
+          test -x /usr/bin/python3.12
+          test -r /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+          test -r /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
+          mkdir -m 700 "$RUNNER_TEMP/rush-home" "$RUNNER_TEMP/rush-deps"
+          python3 -m pip install --disable-pip-version-check --no-cache-dir --quiet \
+            --no-deps --require-hashes --only-binary=:all: --python-version 3.12 \
+            --target "$RUNNER_TEMP/rush-deps" -r scripts/record-requirements.txt
+      - name: Boot CE and verify the IRIS REST service and Business KPIs
+        run: python3 -B scripts/launch.py
+      - name: Record only the reviewed loopback page
+        id: film
+        shell: bash
+        run: |
+          set -euo pipefail
+          env -i HOME="$RUNNER_TEMP/rush-home" PATH=/usr/bin:/bin LANG=C.UTF-8 \
+            RUNNER_TEMP="$RUNNER_TEMP" GITHUB_ACTIONS="$GITHUB_ACTIONS" \
+            GITHUB_REPOSITORY="$GITHUB_REPOSITORY" PYTHONPATH="$RUNNER_TEMP/rush-deps" \
+            /usr/bin/python3.12 -B scripts/record.py --capture 2>/dev/null |
+            while read -r line; do
+              if [[ $line =~ ^PASS\ reviewed\ output\ SHA256\ ([0-9a-f]{64})$ ]]; then
+                echo "digest=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+                echo "$line"
+              elif [[ $line =~ ^PASS\ video\ frames\ [0-9]+\ seconds\ [0-9.]+$ ]]; then
+                echo "$line"
+              elif [[ $line =~ ^STOP\ screen\ (initial|call|linked|ginger|boundary|time|empty|watch|rh[0-9]{1,2}|validation)$ ]]; then
+                echo "$line"
+              fi
+            done
+      - name: Confirm both incidents closed in SCO
+        run: |
+          docker compose exec -T desk python -B - <<'PY'
+          import sys
+          sys.path.insert(0, "app")
+          import sco
+          try:
+              final = sco.request("/rush/weather")[1]
+              rows = sco.request(sco.DATA + "/issues?impactedObjectId=LOC-WARE-001")[1]
+              owned = [r for r in rows if r.get("uid", "").startswith("RUSH-RH-")]
+              ids = {"RUSH-RH-20261211-125800-000000", "RUSH-RH-20261211-135800-000000"}
+              if (final["step"] != 11 or final["action"] != "close" or final["sample"]["rh"] != 61
+                      or len(owned) != 2 or {r["uid"] for r in owned} != ids
+                      or not all(r["status"].lower() == "closed" for r in owned)):
+                  sys.exit(1)
+          except Exception:
+              sys.exit(1)
+          print("PASS two independent closed SCO issues")
+          PY
+      - name: Remove temporary containers and volumes
+        if: always()
+        run: |
+          if test -f compose.yaml; then docker compose down -v --remove-orphans > /dev/null 2>&1; fi
+      - name: Check the single final file after cleanup
+        if: success()
+        env:
+          EXPECTED_DIGEST: ${{ steps.film.outputs.digest }}
+        run: python3 -B scripts/record.py --verify-output
+      - name: Retain only the single reviewed MP4 for one day
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rush-desk-ce
+          path: ${{ runner.temp }}/rush-result/Rush-Desk-CE.mp4
+          if-no-files-found: error
+          include-hidden-files: false
+          compression-level: 0
+          retention-days: 1
