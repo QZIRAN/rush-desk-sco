@@ -1,5 +1,6 @@
 """Only fields used by Rush Desk. Use SQL projection names in SC_Data, which can differ from REST."""
 import csv
+from datetime import datetime
 from pathlib import Path
 from decisions import units
 
@@ -41,20 +42,51 @@ def read_csv(folder):
     return data
 
 
+def insert_rows(sql, table, rows):
+    """Cache by the set of populated columns. Leave absent receipt times unset in SQL."""
+    statements = {}
+    for ordinal, row in enumerate(rows, 1):
+        present = tuple(key for key in FIELDS[table] if row[key] is not None)
+        phase = "prepare"
+        if present not in statements:
+            statements[present] = sql.prepare(
+                "INSERT INTO SC_Data." + table + " (" + ",".join(present)
+                + ") VALUES (" + ",".join("?" for key in present) + ")")
+        phase = "execute"
+        statements[present].execute(*(row[key] for key in present))
+
+
+def verify_receipts(expected, actual):
+    """Match every shipment UID to its exact receipt timestamp, including SQL NULL."""
+    def times(rows):
+        result = {}
+        for row in rows:
+            stamp = row["actualTimeOfArrival"]
+            if row["uid"] in result:
+                raise ValueError("Duplicate shipment UID")
+            result[row["uid"]] = datetime.fromisoformat(str(stamp)) if stamp else None
+        return result
+
+    original, loaded = times(expected), times(actual)
+    if original != loaded:
+        raise ValueError("Shipment timestamps changed during import")
+    pending = sum(t is None for t in loaded.values())
+    return {"pending": pending, "received": len(loaded) - pending}
+
+
 def load(sql, folder):
     data = read_csv(folder)
     for table, rows in data.items():
-        fields = list(FIELDS[table])
         before = next(iter(sql.exec("SELECT COUNT(*) FROM SC_Data." + table)))[0]
         if int(before):
             raise ValueError("Use a new CE instance with empty contest tables: " + table)
-        stmt = sql.prepare("INSERT INTO SC_Data." + table + " (" + ",".join(fields)
-                           + ") VALUES (" + ",".join("?" for f in fields) + ")")
-        for row in rows:
-            stmt.execute(*(row[f] for f in fields))
+        insert_rows(sql, table, rows)
         after = next(iter(sql.exec("SELECT COUNT(*) FROM SC_Data." + table)))[0]
         if int(after) != len(rows):
             raise RuntimeError("Row count mismatch: " + table)
+    counts = verify_receipts(data["SupplyShipment"], query(sql, "SupplyShipment"))
+    if counts != {"pending": 110, "received": 1667}:
+        raise ValueError("Unexpected shipment population in fixed snapshot")
     return {x["uid"]: x["expirationDate"] for x in data["ProductInventory"]}
 
 

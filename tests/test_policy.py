@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 from decisions import WAREHOUSE, index, lots, supplier_report, transition
-from source import FIELDS, read_csv
+from source import FIELDS, insert_rows, read_csv, verify_receipts
 
 
 def fixture():
@@ -29,6 +29,37 @@ def add(data, key, quantity, date, status="Delivered"):
 
 
 class SqlColumns(unittest.TestCase):
+    def test_missing_delivery_uses_no_null_bind(self):
+        db = sqlite3.connect(":memory:")
+        db.execute("ATTACH ':memory:' AS SC_Data")
+        db.execute("CREATE TABLE SC_Data.SupplyShipment (uid, supplierId, status, "
+                   "committedTimeOfArrival, actualTimeOfArrival, requestedTimeOfArrival, destinationLocationId)")
+
+        class Binding:
+            def __init__(self, statement):
+                self.statement = statement
+
+            def execute(self, *args):
+                if None in args:
+                    raise ValueError("Missing timestamp bound as parameter")
+                db.execute(self.statement, args)
+
+        class Bridge:
+            prepare = Binding
+
+        common = dict(supplierId="S", committedTimeOfArrival="2026-12-10 09:00:00",
+                      requestedTimeOfArrival="2026-12-09 09:00:00", destinationLocationId=WAREHOUSE)
+        rows = [dict(common, uid="A", status="Shipped", actualTimeOfArrival=None),
+                dict(common, uid="B", status="Delivered", actualTimeOfArrival="2026-12-11 09:00:00")]
+        insert_rows(Bridge, "SupplyShipment", rows)
+        results = db.execute("SELECT uid, actualTimeOfArrival FROM SC_Data.SupplyShipment ORDER BY uid")
+        readback = [dict(uid=uid, actualTimeOfArrival=stamp) for uid, stamp in results]
+        self.assertEqual(verify_receipts(rows, readback[::-1]), {"pending": 1, "received": 1})
+        with self.assertRaises(ValueError):
+            verify_receipts(rows, [dict(readback[0], uid="B"), dict(readback[1], uid="A")])
+        with self.assertRaises(ValueError):
+            verify_receipts(rows, [readback[0], dict(readback[1], actualTimeOfArrival="2026-12-11 09:00:01")])
+
     def test_location_projection_and_source_lot_key(self):
         db = sqlite3.connect(":memory:")
         db.execute("CREATE TABLE Location (uid, name, type, city, stateProvince, country)")

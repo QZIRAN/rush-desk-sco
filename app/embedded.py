@@ -90,8 +90,16 @@ def run(task, arg):
         frame = traceback.extract_tb(exc.__traceback__)[-1]
         table = next((f.f_locals.get("table") for f, _ in traceback.walk_tb(exc.__traceback__)
                       if f.f_locals.get("table") in FIELDS), "none")
-        # Only a known table and numeric error code leave the instance.
-        match = re.search(r"(?:SQLCODE\s*[:=]?\s*|#)(-?\d{1,7})", str(exc), re.I)
+        # Only counters, numeric codes and fixed categories leave the instance.
+        ordinal = next((f.f_locals.get("ordinal", 0) for f, _ in traceback.walk_tb(exc.__traceback__)
+                        if f.f_code.co_name == "insert_rows"), 0)
+        phase = next((f.f_locals.get("phase", "none") for f, _ in traceback.walk_tb(exc.__traceback__)
+                      if f.f_code.co_name == "insert_rows"), "none")
+        message = str(exc)
+        match = re.search(r"(?:SQLCODE[ =:]*|#|(?<![\w-])(?=-\d))(-?\d{1,7})\b", message, re.I)
+        reasons = ("constraint", "duplicate", "unique", "foreign", "null", "maxlen",
+                   "length", "time", "date", "conversion", "datatype", "invalid", "required")
+        reason = next((key for key in reasons if key in message.lower()), "unknown")
         return "500" + dump(dict(error=type(exc).__name__, stage=task, table=table,
-                                 code=match[1] if match else "none",
+                                 code=match[1] if match else "none", row=ordinal, phase=phase, reason=reason,
                                  function=frame.name, line=frame.lineno))
